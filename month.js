@@ -5,7 +5,7 @@ import { dateField } from './datepicker.js';
 const LIMIT = 100;
 const MAX_FILE = 3 * 1024 * 1024;
 const EXT_OK = /\.(png|jpe?g|webp|pdf|docx?|xlsx?)$/i;
-const FIELDS = ['breakdown_date', 'breakdown_type', 'maintenance_date', 'tires_qty', 'batteries_qty', 'spare_parts', 'maintenance_type_id', 'received_from', 'filters_qty', 'oil_qty', 'odometer', 'officer', 'driver', 'tire_size', 'notes'];
+const ALL_FIELDS = ['breakdown_date', 'breakdown_type', 'maintenance_date', 'tires_qty', 'batteries_qty', 'spare_parts', 'maintenance_type_id', 'received_from', 'filters_qty', 'oil_qty', 'odometer', 'officer', 'driver', 'tire_size', 'notes'];
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 const curMonth = () => todayStr().slice(0, 7);
 const monthLabel = (m) => { const [y, mo] = m.split('-'); return `شهر ${MONTHS_AR[+mo - 1]} ${y}`; };
@@ -19,13 +19,15 @@ async function upload(id, file) {
   if (!r.ok) { let m = 'تعذر رفع المرفق'; try { m = (await r.json()).error || m; } catch { /* */ } throw new Error(m); }
 }
 
-export async function monthView(host) {
-  const meta = S.meta; const canEdit = can('records.edit'); const canCreate = can('records.create'); const canDel = can('records.delete');
+export async function monthView(host, mo = {}) {
+  const CASE = mo.breakdown || null; const RO = !!mo.readOnly; // وضع «عطل»: جدول عمليات عطل واحد (بدون أعمدة السيارة والعطل)
+  const FIELDS = CASE ? ALL_FIELDS.filter((f) => !['breakdown_date', 'breakdown_type', 'notes'].includes(f)) : ALL_FIELDS;
+  const meta = S.meta; const canEdit = can('records.edit') && !RO; const canCreate = can('records.create') && !RO; const canDel = can('records.delete') && !RO;
   const qm = new URLSearchParams((location.hash.split('?')[1] || '')).get('m');
   const st = { month: validMonth(qm) ? qm : curMonth(), page: 1, total: 0, rows: [], loading: true };
   let seq = 0;
 
-  const mk = (r) => ({ key: `r${++nk}`, id: r?.id ?? null, rid: r ? null : rid(), v: Object.fromEntries(FIELDS.map((f) => [f, r?.[f] ?? ''])), vehicle: r ? { id: r.vehicle_id, number: r.vehicle_number, code: r.code } : null, att: r?.attachment_id ? { id: r.attachment_id, name: r.attachment_name } : null, file: null, dirty: new Set(), err: {} });
+  const mk = (r) => ({ key: `r${++nk}`, id: r?.id ?? null, rid: r ? null : rid(), v: Object.fromEntries(FIELDS.map((f) => [f, r?.[f] ?? ''])), vehicle: r ? { id: r.vehicle_id, number: r.vehicle_number, code: r.code } : (CASE ? { id: CASE.vehicle_id, number: CASE.vehicle_number, code: CASE.code } : null), att: r?.attachment_id ? { id: r.attachment_id, name: r.attachment_name } : null, file: null, dirty: new Set(), err: {} });
   const dirtyRows = () => st.rows.filter((r) => r.dirty.size || r.file);
   const guard = async () => (!dirtyRows().length || await confirmBox({ title: 'تغييرات غير محفوظة', text: 'لديك تعديلات لم تُحفظ في هذه الصفحة. هل تريد تجاهلها والمتابعة؟', ok: 'تجاهل ومتابعة', danger: true }));
   const warn = (e) => { if (dirtyRows().length) { e.preventDefault(); e.returnValue = ''; } };
@@ -35,13 +37,13 @@ export async function monthView(host) {
   async function load() {
     const my = ++seq; st.loading = true; st.rows = []; draw();
     try {
-      const d = await api('GET', `/records${qs({ month: st.month, sort: 'maintenance_date', dir: 'asc', page: st.page, limit: LIMIT })}`);
+      const d = await api('GET', `/records${qs({ month: st.month, sort: 'maintenance_date', dir: 'asc', page: st.page, limit: LIMIT, ...(CASE ? { breakdown_id: CASE.id } : {}) })}`);
       if (my !== seq) return; st.rows = d.rows.map(mk); st.total = d.total;
     } catch (e) { if (my !== seq) return; toast(e.message, 'err'); st.rows = []; st.total = 0; }
     st.loading = false; draw();
   }
 
-  const go = async (m, page = 1) => { if (!validMonth(m)) return; if (!(await guard())) return; st.month = m; st.page = page; history.replaceState(null, '', `#/?m=${m}`); load(); };
+  const go = async (m, page = 1) => { if (!validMonth(m)) return; if (!(await guard())) return; st.month = m; st.page = page; history.replaceState(null, '', `${mo.hashBase || '#/'}?m=${m}`); load(); };
 
   // ───── رسم ─────
   const num = (r, k, ph = '0', step = '1') => html`<input class="cell num" type="number" min="0" step="${step}" inputmode="decimal" name="${k}" value="${r.v[k]}" placeholder="${ph}">`;
@@ -52,14 +54,14 @@ export async function monthView(host) {
   const vehCell = (r) => (r.vehicle ? html`<b class="plate">${r.vehicle.number}</b>` : html`<div class="vsel">${comboHTML('v' + r.key, { name: 'vehicle_id', ph: 'اختر السيارة…', value: '', text: '' })}</div>`);
   const rowHTML = (r, i) => html`<tr data-k="${r.key}" class="${r.id ? '' : 'new'} ${r.dirty.size || r.file ? 'dirty' : ''} ${Object.keys(r.err).length ? 'bad' : ''}">
     <td class="c-n">${(st.page - 1) * LIMIT + i + 1}</td>
-    <td class="c-veh">${vehCell(r)}</td><td class="c-code">${r.vehicle ? html`<span class="cn">${r.vehicle.code}</span>` : html`<span class="mut" data-codeph>—</span>`}</td>
-    <td class="c-d">${dateField('breakdown_date', r.v.breakdown_date, { placeholder: 'تاريخ العطل' })}</td><td class="c-w">${txt(r, 'breakdown_type', 'نوع العطل', 200)}</td>
+    ${CASE ? '' : html`<td class="c-veh">${vehCell(r)}</td><td class="c-code">${r.vehicle ? html`<span class="cn">${r.vehicle.code}</span>` : html`<span class="mut" data-codeph>—</span>`}</td>
+    <td class="c-d">${dateField('breakdown_date', r.v.breakdown_date, { placeholder: 'تاريخ العطل' })}</td><td class="c-w">${txt(r, 'breakdown_type', 'نوع العطل', 200)}</td>`}
     <td class="c-d">${dateField('maintenance_date', r.v.maintenance_date, { placeholder: 'تاريخ الصيانة' })}</td>
     <td class="c-s">${num(r, 'tires_qty')}</td><td class="c-s">${num(r, 'batteries_qty')}</td><td class="c-w">${txt(r, 'spare_parts', 'قطع الغيار', 1000)}</td>
     <td class="c-m"><select class="cell" name="maintenance_type_id">${opts(meta.types, r.v.maintenance_type_id, 'اختر')}</select></td>
     <td class="c-m"><select class="cell" name="received_from">${opts(meta.received_from, r.v.received_from, '—')}</select></td>
     <td class="c-s">${num(r, 'filters_qty')}</td><td class="c-s">${num(r, 'oil_qty', '0', '0.01')}</td><td class="c-m">${num(r, 'odometer', '—', '0.1')}</td>
-    <td class="c-m">${txt(r, 'officer', 'المسؤول')}</td><td class="c-m">${txt(r, 'driver', 'السائق')}</td><td class="c-s">${txt(r, 'tire_size', 'المقاس', 60)}</td><td class="c-w">${txt(r, 'notes', 'ملاحظات', 2000)}</td>
+    <td class="c-m">${txt(r, 'officer', 'المسؤول')}</td><td class="c-m">${txt(r, 'driver', 'السائق')}</td><td class="c-s">${txt(r, 'tire_size', 'المقاس', 60)}</td>${CASE ? '' : html`<td class="c-w">${txt(r, 'notes', 'ملاحظات', 2000)}</td>`}
     <td class="c-a">${attCell(r)}</td>
     <td class="c-x">${(r.id ? canDel : true) ? html`<button type="button" class="ib sm danger" data-a="del" title="${r.id ? 'حذف السجل' : 'إزالة الصف'}">${ic('trash')}</button>` : ''}</td></tr>`;
 
@@ -70,14 +72,14 @@ export async function monthView(host) {
         <button class="mcur" data-a="jump" title="الانتقال إلى شهر محدد">${ic('calendar')} <span>${monthLabel(st.month)}</span> ${ic('chevD')}</button>
         <button class="mnav" data-a="next">الشهر التالي ${ic('chevL')}</button>
         ${st.month !== cm ? html`<button class="mnav now" data-a="now">${ic('refresh')} الشهر الحالي</button>` : ''}</div>
-      <div class="card flush"><div class="tbl-wrap mtbl"><table class="tbl grid-t"><thead><tr><th>#</th><th>رقم السيارة</th><th>الكود</th><th>تاريخ العطل</th><th>نوع العطل</th><th>تاريخ الصيانة</th><th>عدد الكاوتش المنصرف</th><th>عدد البطاريات المنصرفة</th><th>قطع الغيار المنصرفة</th><th>الصيانة</th><th>واردة من</th><th>الفلاتر المنصرفة</th><th>كمية الزيت</th><th>عداد الكيلومترات/الساعات</th><th>مسؤول الصيانة</th><th>السائق</th><th>مقاس الكاوتش</th><th>ملاحظات</th><th>مرفق</th><th></th></tr></thead>
-        <tbody>${st.loading ? html`<tr><td colspan="20" class="mload"><span class="spin"></span> جارٍ التحميل…</td></tr>` : st.rows.length ? st.rows.map(rowHTML) : html`<tr><td colspan="20" class="mempty">لا توجد عمليات صيانة في هذا الشهر${canCreate ? ' — اضغط «إضافة سجل جديد» للبدء' : ''}.</td></tr>`}</tbody></table></div>
+      <div class="card flush"><div class="tbl-wrap mtbl ${CASE ? 'fixed' : ''}"><table class="tbl grid-t ${CASE ? 'case' : ''}">${CASE ? html`<colgroup><col style="width:3%"><col style="width:10%"><col style="width:6%"><col style="width:6%"><col style="width:13%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:5%"><col style="width:3%"><col style="width:2%"></colgroup>` : ''}<thead><tr><th>#</th>${CASE ? '' : html`<th>رقم السيارة</th><th>الكود</th><th>تاريخ العطل</th><th>نوع العطل</th>`}<th>تاريخ الصيانة</th><th>عدد الكاوتش المنصرف</th><th>عدد البطاريات المنصرفة</th><th>قطع الغيار المنصرفة</th><th>الصيانة</th><th>واردة من</th><th>الفلاتر المنصرفة</th><th>كمية الزيت</th><th>عداد الكيلومترات/الساعات</th><th>مسؤول الصيانة</th><th>السائق</th><th>مقاس الكاوتش</th>${CASE ? '' : html`<th>ملاحظات</th>`}<th>مرفق</th><th></th></tr></thead>
+        <tbody>${st.loading ? html`<tr><td colspan="${CASE ? 15 : 20}" class="mload"><span class="spin"></span> جارٍ التحميل…</td></tr>` : st.rows.length ? st.rows.map(rowHTML) : html`<tr><td colspan="${CASE ? 15 : 20}" class="mempty">لا توجد عمليات صيانة في هذا الشهر${canCreate ? ' — اضغط «إضافة سجل جديد» للبدء' : ''}.</td></tr>`}</tbody></table></div>
         ${st.total > LIMIT ? pager({ page: st.page, limit: LIMIT, total: st.total }) : ''}</div>
       <div class="mfoot"><div class="mcount">إجمالي العمليات لهذا الشهر: <b>${st.total.toLocaleString('en-US')}</b> عملية${st.rows.some((r) => !r.id) ? html` <span class="mut">(+ ${st.rows.filter((r) => !r.id).length} غير محفوظة)</span>` : ''}${pages > 1 ? html` · صفحة ${st.page} من ${pages}` : ''}</div>
         <div class="mact">${canCreate ? html`<button class="btn outline" data-a="add">${ic('plus')} إضافة سجل جديد</button>` : ''}<button class="btn primary" data-a="save" ${dirtyRows().length ? '' : 'disabled'}>${ic('check')} حفظ التغييرات${dirtyRows().length ? ` (${dirtyRows().length})` : ''}</button><button class="btn ghost" data-a="refresh">${ic('refresh')} تحديث البيانات</button></div></div>
       <input type="file" id="mfile" hidden accept=".png,.jpg,.jpeg,.webp,.pdf,.doc,.docx,.xls,.xlsx"></div>`.s;
     if (st.loading) return;
-    st.rows.filter((r) => !r.vehicle).forEach(bindVeh);
+    if (!CASE) st.rows.filter((r) => !r.vehicle).forEach(bindVeh);
     st.rows.forEach((r) => { for (const k of Object.keys(r.err)) mark(r, k); });
   }
 
@@ -134,7 +136,7 @@ export async function monthView(host) {
         let id = r.id;
         if (!id) {
           if (!r.vehicle) { r.err.vehicle_id = 'اختر السيارة'; throw new Error('اختر السيارة لهذا الصف'); }
-          const body = { request_id: r.rid, vehicle_id: r.vehicle.id }; for (const f of FIELDS) body[f] = r.v[f];
+          const body = CASE ? { request_id: r.rid, breakdown_id: CASE.id } : { request_id: r.rid, vehicle_id: r.vehicle.id }; for (const f of FIELDS) body[f] = r.v[f];
           id = (await api('POST', '/records', body)).id; r.id = id;
         } else if ([...r.dirty].some((k) => FIELDS.includes(k))) {
           const body = {}; for (const k of r.dirty) if (FIELDS.includes(k)) body[k] = r.v[k]; await api('PUT', `/records/${id}`, body);

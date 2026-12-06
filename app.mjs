@@ -9,6 +9,7 @@ import { DEFAULT_CENTER_USER_PERMS } from './schema.mjs';
 import { registerAuth } from './routes-auth.mjs';
 import { registerData } from './routes-data.mjs';
 import { registerAdmin } from './routes-admin.mjs';
+import { registerBreakdowns } from './routes-breakdowns.mjs';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const CSP_PAGE = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
@@ -186,7 +187,7 @@ export async function createApp(cfg) {
   }
 
   A.status = (status, data, headers) => ({ __status: status, data, headers });
-  registerAuth(A); registerData(A); registerAdmin(A);
+  registerAuth(A); registerData(A); registerBreakdowns(A); registerAdmin(A);
   A.route('GET', '/api/health', { auth: false }, async () => { await db.q('SELECT 1'); return { ok: true }; });
 
   // ───── مدير النظام الأول ─────

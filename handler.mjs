@@ -14,11 +14,24 @@ function getApp() {
   return appPromise;
 }
 
+// رموز أخطاء التشغيل: رسالة آمنة للمستخدم + السبب الحقيقي في سجلات Vercel فقط
+function classify(err) {
+  const m = String(err?.message || err);
+  if (/JWT_SECRET/.test(m)) return ['E1', 'إعدادات الأمان غير مكتملة'];
+  if (/ADMIN_PASSWORD|ADMIN_USERNAME/.test(m)) return ['E2', 'إعدادات حساب المدير غير صالحة'];
+  if (!e.TURSO_DATABASE_URL) return ['E3', 'إعدادات قاعدة البيانات غير مكتملة'];
+  return ['E4', 'تعذر الاتصال بقاعدة البيانات'];
+}
+
 export default async function handler(req, res) {
   try { const app = await getApp(); await app.handle(req, res); }
   catch (err) {
-    console.error('startup/handler error:', err);
-    if (!res.headersSent) { res.statusCode = 500; res.setHeader('content-type', 'application/json; charset=utf-8'); }
-    res.end(JSON.stringify({ error: 'تعذر تشغيل الخادم. تحقق من متغيرات البيئة (TURSO_DATABASE_URL / TURSO_AUTH_TOKEN / JWT_SECRET).' }));
+    const [code, why] = classify(err);
+    console.error(`[${code}] startup/handler error:`, err);
+    if (res.headersSent) return res.end();
+    res.statusCode = 503; res.setHeader('content-type', 'application/json; charset=utf-8'); res.setHeader('cache-control', 'no-store');
+    const body = { error: `النظام غير متاح حاليًا. يرجى إبلاغ مدير النظام (رمز الخطأ ${code}).`, code };
+    if (e.DEBUG_SETUP === '1') body.detail = `${why}: ${String(err?.message || err).slice(0, 300)}`; // للتشخيص أثناء الإعداد فقط
+    res.end(JSON.stringify(body));
   }
 }

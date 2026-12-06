@@ -5,7 +5,7 @@ import { streamXlsx, stamp } from './export.mjs';
 import { RAW } from './app.mjs';
 
 const COUNT_CAP = 100000;
-const SELECT = `r.id, r.center_id, c.name AS center_name, r.vehicle_id, v.number AS vehicle_number, vc.code, r.breakdown_date, r.breakdown_type, r.maintenance_date,
+const SELECT = `r.id, r.center_id, c.name AS center_name, r.vehicle_id, r.breakdown_id, v.number AS vehicle_number, vc.code, r.breakdown_date, r.breakdown_type, r.maintenance_date,
   t.name AS maintenance_type, r.maintenance_type_id, r.tires_qty, r.batteries_qty, r.spare_parts, r.received_from, r.filters_qty, r.oil_qty, r.odometer,
   r.officer, r.driver, r.tire_size, r.notes, r.created_at, cu.full_name AS created_by, r.user_id, r.updated_at, r.deleted_at,
   a.id AS attachment_id, a.name AS attachment_name, a.size AS attachment_size`;
@@ -30,6 +30,7 @@ export function registerData(A) {
     if (isAdmin(user) && p.deleted === 'any') { /* كل السجلات بما فيها المحذوفة حذفًا ناعمًا */ } else w.push(isAdmin(user) && (p.deleted === '1' || forceDeleted) ? 'r.deleted_at IS NOT NULL' : 'r.deleted_at IS NULL');
     if (p.id) w.push(add('r.id = ?', int(p.id) || -1));
     if (p.vehicle_id) w.push(add('r.vehicle_id = ?', int(p.vehicle_id) || -1));
+    if (p.breakdown_id) w.push(add('r.breakdown_id = ?', int(p.breakdown_id) || -1));
     const q = normPlate(p.q || '');
     if (q) w.push(add(`r.vehicle_id IN (SELECT id FROM vehicles WHERE number_norm LIKE ? ESCAPE '\\')`, `%${likeEsc(q)}%`));
     if (p.code !== undefined && p.code !== '') { const c = int(normText(p.code)); w.push(add('r.vehicle_id IN (SELECT v2.id FROM vehicles v2 JOIN vehicle_codes c2 ON c2.id = v2.code_id WHERE c2.code = ?)', c || -1)); }
@@ -149,6 +150,7 @@ export function registerData(A) {
     await A.audit(t, user, ip, 'create', 'vehicle', id, user.center_id, null, { number: plate, code: code.code });
     return { id, number: plate, code: code.code, center_id: user.center_id };
   }
+  A.registerVehicle = registerVehicle;
   A.route('POST', '/api/vehicles', { perm: 'records.create' }, async ({ user, body, ip }) => {
     if (isAdmin(user)) throw forbidden('تسجيل السيارات مخصص لمستخدمي المراكز');
     const pl = validatePlate(body.vehicle_number); const errs = {};
@@ -159,8 +161,15 @@ export function registerData(A) {
     return A.status(201, v);
   });
 
-  A.route('POST', '/api/records', { perm: 'records.create' }, async ({ user, body, ip }) => {
+  A.route('POST', '/api/records', { perm: 'records.create' }, async ({ user, body: body0, ip }) => {
+    let body = body0;
     if (isAdmin(user)) throw forbidden('تسجيل الصيانة مخصص لمستخدمي المراكز');
+    let bd = null; const bdId = int(body.breakdown_id);
+    if (bdId) { // العطل يحدد السيارة وبياناته (يُتحقق من تبعيته لمركز المستخدم)
+      bd = await db.one('SELECT id, vehicle_id, breakdown_date, breakdown_type, notes FROM breakdowns WHERE id = $1 AND center_id = $2 AND deleted_at IS NULL', [bdId, user.center_id]);
+      if (!bd) throw notFound('العطل غير موجود في مركزك');
+      body = { ...body, vehicle_id: bd.vehicle_id, breakdown_date: bd.breakdown_date, breakdown_type: bd.breakdown_type, notes: body.notes ?? bd.notes };
+    }
     const data = assertValid(validateRecord(body));
     const rid = typeof body.request_id === 'string' && /^[\w-]{8,64}$/.test(body.request_id) ? body.request_id : null;
     const errs = {}; let plate = null;
@@ -181,9 +190,10 @@ export function registerData(A) {
       } else {
         vehicleId = (await registerVehicle(t, user, ip, plate, int(body.code_id))).id;
       }
+      const bdRow = bd ? { id: bd.id } : await A.ensureBreakdown(t, user, ip, vehicleId, user.center_id, data);
       const cols = Object.keys(data);
-      const ins = await t.one(`INSERT INTO maintenance_records(vehicle_id, center_id, user_id, request_id, ${cols.join(',')}) VALUES ($1,$2,$3,$4,${cols.map((_, i) => `$${i + 5}`).join(',')}) RETURNING id`,
-        [vehicleId, user.center_id, user.id, rid, ...cols.map((k) => data[k])]);
+      const ins = await t.one(`INSERT INTO maintenance_records(vehicle_id, center_id, user_id, request_id, breakdown_id, ${cols.join(',')}) VALUES ($1,$2,$3,$4,$5,${cols.map((_, i) => `$${i + 6}`).join(',')}) RETURNING id`,
+        [vehicleId, user.center_id, user.id, rid, bdRow.id, ...cols.map((k) => data[k])]);
       if (data.spare_parts) {
         for (const nm of data.spare_parts.split(/[\n,،;؛]+/).map((s) => s.trim()).filter((s) => s && s.length <= 80).slice(0, 10)) {
           await t.q('INSERT INTO spare_parts(name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET uses = uses + 1', [nm]);
@@ -206,6 +216,10 @@ export function registerData(A) {
       const oldV = {}; const newV = {};
       for (const k of Object.keys(data)) { if (String(cur[k] ?? '') !== String(data[k] ?? '')) { oldV[k] = cur[k]; newV[k] = data[k]; } }
       if (!Object.keys(newV).length) return;
+      if ('breakdown_date' in newV || 'breakdown_type' in newV) { // تغيير بيانات العطل من الجدول الشهري ينقل السجل إلى العطل المناسب
+        const nb = await A.ensureBreakdown(t, user, ip, cur.vehicle_id, cur.center_id, { breakdown_date: data.breakdown_date ?? cur.breakdown_date, breakdown_type: data.breakdown_type ?? cur.breakdown_type, notes: cur.notes });
+        newV.breakdown_id = nb.id; oldV.breakdown_id = cur.breakdown_id;
+      }
       const cols = Object.keys(newV);
       await t.q(`UPDATE maintenance_records SET ${cols.map((k, i) => `${k} = $${i + 1}`).join(', ')}, updated_at = ${A.NOW}, updated_by = $${cols.length + 1} WHERE id = $${cols.length + 2}`, [...cols.map((k) => newV[k]), user.id, id]);
       await A.audit(t, user, ip, 'update', 'record', id, cur.center_id, oldV, newV);
@@ -239,13 +253,13 @@ export function registerData(A) {
 
   // ───── التصدير: رابط موقّع قصير العمر ثم تنزيل بالبث ─────
   const canExport = (u) => isAdmin(u) || u.perms.has('records.export');
-  // قراءة دفعات بمفتاح الترتيب (تاريخ الصيانة ثم المعرّف تنازليًا): لا أوفست ولا مؤشرات خادم → يعمل على Turso/HTTP
+  // قراءة دفعات بمفتاح الترتيب (السيارة ثم تاريخ الصيانة ثم المعرّف تصاعديًا): لا أوفست ولا مؤشرات خادم → يعمل على Turso/HTTP
   async function* exportRows(f) {
     let last = null;
     for (;;) {
       const n = f.params.length;
-      const where = last ? `${f.where} AND (r.maintenance_date < $${n + 1} OR (r.maintenance_date = $${n + 1} AND r.id < $${n + 2}))` : f.where;
-      const rows = (await db.q(`SELECT ${SELECT} FROM ${FROM} WHERE ${where} ORDER BY r.maintenance_date DESC, r.id DESC LIMIT 2000`, last ? [...f.params, last.maintenance_date, last.id] : f.params)).rows;
+      const where = last ? `${f.where} AND (r.vehicle_id > $${n + 1} OR (r.vehicle_id = $${n + 1} AND (r.maintenance_date > $${n + 2} OR (r.maintenance_date = $${n + 2} AND r.id > $${n + 3}))))` : f.where;
+      const rows = (await db.q(`SELECT ${SELECT} FROM ${FROM} WHERE ${where} ORDER BY r.vehicle_id ASC, r.maintenance_date ASC, r.id ASC LIMIT 2000`, last ? [...f.params, last.vehicle_id, last.maintenance_date, last.id] : f.params)).rows;
       if (!rows.length) return;
       yield rows; last = rows[rows.length - 1];
       if (rows.length < 2000) return;
@@ -376,7 +390,7 @@ export function registerData(A) {
       if (!v) throw notFound('السيارة غير موجودة');
       const n = (await t.one('SELECT count(*) AS n FROM maintenance_records WHERE vehicle_id = $1', [id])).n;
       await t.q('DELETE FROM attachments WHERE record_id IN (SELECT id FROM maintenance_records WHERE vehicle_id = $1)', [id]);
-      await t.q('DELETE FROM maintenance_records WHERE vehicle_id = $1', [id]); await t.q('DELETE FROM vehicles WHERE id = $1', [id]);
+      await t.q('DELETE FROM maintenance_records WHERE vehicle_id = $1', [id]); await t.q('DELETE FROM breakdowns WHERE vehicle_id = $1', [id]); await t.q('DELETE FROM vehicles WHERE id = $1', [id]);
       await A.audit(t, user, ip, 'purge', 'vehicle', id, v.center_id, { number: v.number, code: v.code, records: n }, null);
       return { records: n };
     });
@@ -392,8 +406,11 @@ export function registerData(A) {
     if (body.dry) return { count };
     if (body.confirm !== 'حذف نهائي') throw bad('اكتب عبارة التأكيد «حذف نهائي» لإتمام العملية');
     await db.tx(async (t) => {
+      const affected = (await t.q(`SELECT DISTINCT r.breakdown_id AS b FROM maintenance_records r WHERE r.breakdown_id IS NOT NULL AND ${f.where || '1=1'}`, f.params)).rows.map((x) => x.b);
       await t.q(`DELETE FROM attachments WHERE record_id IN (SELECT r.id FROM maintenance_records r WHERE ${f.where || '1=1'})`, f.params);
       await t.q(`DELETE FROM maintenance_records WHERE id IN (SELECT r.id FROM maintenance_records r WHERE ${f.where || '1=1'})`, f.params);
+      for (let i = 0; i < affected.length; i += 500) { const ch = affected.slice(i, i + 500); await t.q(`DELETE FROM breakdowns WHERE id IN (${ch.map((_, j) => `$${j + 1}`).join(',')}) AND NOT EXISTS (SELECT 1 FROM maintenance_records r WHERE r.breakdown_id = breakdowns.id)`, ch); } // أعطال بلا عمليات بعد الحذف
+      if (body.all === true && !hasScope) await t.q('DELETE FROM breakdowns WHERE NOT EXISTS (SELECT 1 FROM maintenance_records r WHERE r.breakdown_id = breakdowns.id)');
       await A.audit(t, user, ip, 'purge', 'records', null, int(body.center_id), null, { count, center_id: int(body.center_id), from_month: body.from_month || null, to_month: body.to_month || null, only_deleted: !!body.only_deleted });
     });
     A.invalidate('dash'); A.invalidate('centers:sum');

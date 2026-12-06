@@ -1,5 +1,5 @@
 import { createClient } from '@libsql/client';
-import { DDL, SCHEMA_VERSION, CENTERS_SEED, MAINT_TYPES_SEED } from './schema.mjs';
+import { DDL, DDL_BREAKDOWNS, SCHEMA_VERSION, CENTERS_SEED, MAINT_TYPES_SEED } from './schema.mjs';
 
 // $1,$2 → ?1,?2 (SQLite يدعم الوسائط المرقّمة وتكرارها)
 const toSql = (s) => s.replace(/\$(\d+)/g, '?$1');
@@ -44,6 +44,15 @@ export async function migrate(db, log = () => {}) {
   try { for (const r of (await db.q('SELECT key, value FROM system_settings')).rows) st[r.key] = r.value; } catch { st = {}; }
   if (st.schema_version === SCHEMA_VERSION && st.seeded === '1') return;
   await db.exec(DDL);
+  // ترحيل قواعد بيانات أقدم: عمود breakdown_id ثم جدول الأعطال وتعبئته من السجلات الحالية
+  const cols = (await db.q('PRAGMA table_info(maintenance_records)')).rows.map((r) => r.name);
+  if (!cols.includes('breakdown_id')) await db.q('ALTER TABLE maintenance_records ADD COLUMN breakdown_id INTEGER');
+  await db.exec(DDL_BREAKDOWNS);
+  if ((await db.one('SELECT count(*) AS n FROM maintenance_records WHERE breakdown_id IS NULL')).n > 0) {
+    await db.q(`INSERT INTO breakdowns(vehicle_id, center_id, user_id, breakdown_date, breakdown_type, notes, created_at, is_demo)
+      SELECT vehicle_id, center_id, min(user_id), breakdown_date, breakdown_type, max(notes), min(created_at), max(is_demo) FROM maintenance_records WHERE breakdown_id IS NULL GROUP BY vehicle_id, center_id, breakdown_date, breakdown_type`);
+    await db.q(`UPDATE maintenance_records SET breakdown_id = (SELECT b.id FROM breakdowns b WHERE b.vehicle_id = maintenance_records.vehicle_id AND b.breakdown_date = maintenance_records.breakdown_date AND b.breakdown_type = maintenance_records.breakdown_type ORDER BY b.id LIMIT 1) WHERE breakdown_id IS NULL`);
+  }
   await db.batch([
     ...CENTERS_SEED.map(([n, a, b, s]) => ['INSERT OR IGNORE INTO centers(name,code_from,code_to,sort) VALUES ($1,$2,$3,$4)', [n, a, b, s]]),
     ...MAINT_TYPES_SEED.map((n, i) => ['INSERT OR IGNORE INTO maintenance_types(name,sort) VALUES ($1,$2)', [n, i + 1]]),

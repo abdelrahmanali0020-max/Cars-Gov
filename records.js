@@ -3,10 +3,8 @@ import { pager, skeletonRows, empty, badge, MT_KIND, opts } from './ui.js';
 import { dateField, dpSet } from './datepicker.js';
 import { maintFields, breakdownFields, readForm, showErrors, suggestSpare } from './forms.js';
 
-const COLS = [ // [key, عنوان, sortKey, render]
-  ['serial', 'مسلسل'], ['vehicle_number', 'رقم السيارة', 'vehicle_number'], ['code', 'الكود', 'code'], ['breakdown_date', 'تاريخ العطل', 'breakdown_date'], ['breakdown_type', 'نوع العطل'],
-  ['maintenance_date', 'تاريخ الصيانة', 'maintenance_date'], ['maintenance_type', 'نوع الصيانة', 'maintenance_type'], ['tires_qty', 'الكاوتش'], ['batteries_qty', 'البطاريات'], ['spare_parts', 'قطع الغيار'],
-  ['received_from', 'واردة من'], ['filters_qty', 'الفلاتر'], ['oil_qty', 'الزيت'], ['odometer', 'العداد'], ['officer', 'مسؤول الصيانة'], ['driver', 'السائق'], ['tire_size', 'مقاس الكاوتش'], ['notes', 'الملاحظات'],
+const COLS = [ // [key, عنوان, sortKey] — القائمة الخارجية: كل عطل بأربعة أعمدة فقط + أيقونة التفاصيل
+  ['serial', 'مسلسل'], ['vehicle_number', 'رقم السيارة', 'vehicle_number'], ['code', 'الكود', 'code'], ['breakdown_date', 'تاريخ العطل', 'breakdown_date'], ['breakdown_type', 'نوع العطل', 'breakdown_type'],
 ];
 const cell = (k, r, i, off) => {
   switch (k) {
@@ -21,32 +19,29 @@ const cell = (k, r, i, off) => {
     default: return html`<td>${dash(r[k])}</td>`;
   }
 };
-const FILTER_KEYS = ['vehicle_id', 'q', 'code', 'breakdown_type', 'type_id', 'from', 'to', 'date_field', 'center_id', 'user_id', 'deleted'];
+const FILTER_KEYS = ['vehicle_id', 'q', 'code', 'breakdown_type', 'from', 'to', 'center_id', 'deleted'];
 
 // عارض السجلات المشترك (المستخدم / المدير / صفحة مركز)
 export async function recordsView(host, { fixedCenter = null, title = 'سجلات الصيانة', sub = '', before = '', stats = '' } = {}) {
   const admin = isAdmin();
-  const st = Object.assign({ page: 1, sort: 'maintenance_date', dir: 'desc' }, Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || '')));
+  const st = Object.assign({ page: 1, sort: 'breakdown_date', dir: 'desc' }, Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || '')));
   st.page = Number(st.page) || 1; if (fixedCenter) st.center_id = fixedCenter;
-  const [centers, users] = admin ? await Promise.all([Promise.resolve(S.meta.centers), api('GET', '/users').catch(() => [])]) : [[], []];
+  const centers = admin ? S.meta.centers : [];
   const showCenter = admin && !fixedCenter; let rows = []; let total = 0; let capped = false; let loading = false; let seq = 0;
   const cols = COLS.filter(() => true);
   const filterBar = () => html`<form class="filters" id="rf" autocomplete="off">
     <div class="f-search">${ic('search')}<input class="inp" name="q" value="${st.q || ''}" placeholder="بحث برقم السيارة…" inputmode="search"></div>
     <div class="f-code"><input class="inp" name="code" value="${st.code || ''}" placeholder="الكود" inputmode="numeric"></div>
     <div class="f-bt"><input class="inp" name="breakdown_type" value="${st.breakdown_type || ''}" placeholder="نوع العطل"></div>
-    <select class="inp f-sel" name="type_id">${opts(S.meta.types, st.type_id, 'كل أنواع الصيانة')}</select>
     ${showCenter ? html`<select class="inp f-sel" name="center_id">${opts(centers, st.center_id, 'كل المراكز والوحدات')}</select>` : ''}
-    ${admin ? html`<select class="inp f-sel" name="user_id">${opts(users.filter((u) => u.role === 'center_user').map((u) => ({ id: u.id, name: u.full_name })), st.user_id, 'كل المستخدمين')}</select>` : ''}
-    <select class="inp f-sel" name="date_field"><option value="maintenance" ${st.date_field !== 'breakdown' ? 'selected' : ''}>التاريخ: الصيانة</option><option value="breakdown" ${st.date_field === 'breakdown' ? 'selected' : ''}>التاريخ: العطل</option></select>
-    <div class="f-date">${dateField('from', st.from, { placeholder: 'من تاريخ' })}</div><div class="f-date">${dateField('to', st.to, { placeholder: 'إلى تاريخ' })}</div>
+    <div class="f-date">${dateField('from', st.from, { placeholder: 'من تاريخ العطل' })}</div><div class="f-date">${dateField('to', st.to, { placeholder: 'إلى تاريخ العطل' })}</div>
     ${admin ? html`<label class="chk"><input type="checkbox" name="deleted" value="1" ${st.deleted === '1' ? 'checked' : ''}> المحذوفة</label>` : ''}
     <button type="button" class="btn ghost sm" data-r="reset">${ic('x')} مسح التصفية</button></form>`;
   host.innerHTML = String(before) + html`<div class="page-head"><div><h1>${title}</h1>${sub ? html`<p class="sub">${sub}</p>` : ''}</div><div class="head-actions" id="rec-actions"></div></div>${stats}
     <div class="card flush">${filterBar()}<div class="tbl-wrap"><table class="tbl" id="rt"><thead></thead><tbody></tbody></table></div><div id="rpager"></div></div>`.s;
   const thead = () => html`<tr>${cols.map(([k, l, sk]) => html`<th class="${k === 'serial' ? 'c-serial' : k === 'vehicle_number' ? 'c-veh' : ''} ${sk ? 'sortable' : ''}" ${sk ? `data-sort="${sk}"` : ''}>${l}${sk && st.sort === sk ? html`<i class="sd">${st.dir === 'asc' ? '▲' : '▼'}</i>` : ''}</th>`)}${showCenter ? html`<th>المركز / الوحدة</th>` : ''}<th class="c-act"></th></tr>`;
   const params = (extra = {}) => { const o = {}; for (const k of FILTER_KEYS) if (st[k]) o[k] = st[k]; return { ...o, sort: st.sort, dir: st.dir, ...extra }; };
-  const syncUrl = () => { const base = location.hash.split('?')[0]; history.replaceState(null, '', base + qs({ ...params(), page: st.page > 1 ? st.page : undefined, sort: st.sort !== 'maintenance_date' ? st.sort : undefined, dir: st.dir !== 'desc' ? st.dir : undefined })); };
+  const syncUrl = () => { const base = location.hash.split('?')[0]; history.replaceState(null, '', base + qs({ ...params(), page: st.page > 1 ? st.page : undefined, sort: st.sort !== 'breakdown_date' ? st.sort : undefined, dir: st.dir !== 'desc' ? st.dir : undefined })); };
   const actions = () => {
     const box = $('#rec-actions', host); if (!box) return;
     box.innerHTML = can('records.export') ? html`<div class="menu-wrap"><button class="btn outline" data-r="menu">${ic('download')} تصدير Excel ${ic('chevD')}</button><div class="menu" id="exp-menu" hidden>
@@ -60,18 +55,18 @@ export async function recordsView(host, { fixedCenter = null, title = 'سجلا�
     const my = ++seq; loading = true;
     const body = $('#rt tbody', host); if (!rows.length) body.innerHTML = skeletonRows(cols.length + 1 + (showCenter ? 1 : 0)).s; else body.classList.add('busy');
     try {
-      const r = await api('GET', `/records${qs({ ...params(), page: st.page, limit: 25 })}`); if (my !== seq) return;
+      const r = await api('GET', `/breakdowns${qs({ ...params(), page: st.page, limit: 25 })}`); if (my !== seq) return;
       rows = r.rows; total = r.total; capped = r.capped;
       if (st.page > 1 && !rows.length && total) { st.page = Math.max(1, Math.ceil(total / 25)); return load(); }
     } catch (e) { if (my !== seq) return; body.classList.remove('busy'); body.innerHTML = `<tr><td colspan="30">${html`<div class="empty err">${ic('alert')}<h4>تعذر تحميل السجلات</h4><p>${e.message}</p><button class="btn outline" data-r="retry">إعادة المحاولة</button></div>`.s}</td></tr>`; return; }
     loading = false; $('#rt thead', host).innerHTML = thead().s; body.classList.remove('busy');
     const off = (st.page - 1) * 25; const span = cols.length + 1 + (showCenter ? 1 : 0);
-    body.innerHTML = rows.length ? rows.map((r, i) => html`<tr data-id="${r.id}" class="${r.deleted_at ? 'is-del' : ''}">${cols.map(([k]) => cell(k, r, i, off))}${showCenter ? html`<td class="c-text">${r.center_name}</td>` : ''}<td class="c-act"><button class="ib" data-r="view" data-id="${r.id}" title="عرض التفاصيل" aria-label="عرض التفاصيل">${ic('eye')}</button></td></tr>`).map(String).join('')
-      : `<tr><td colspan="${span}">${empty('لا توجد سجلات', Object.keys(params()).some((k) => FILTER_KEYS.includes(k)) ? 'لا نتائج مطابقة للتصفية الحالية.' : 'لم يتم تسجيل أي عملية صيانة بعد.').s}</td></tr>`;
+    body.innerHTML = rows.length ? rows.map((r, i) => html`<tr data-id="${r.id}" class="${r.deleted_at ? 'is-del' : ''}">${cols.map(([k]) => cell(k, r, i, off))}${showCenter ? html`<td class="c-text">${r.center_name}</td>` : ''}<td class="c-act"><button class="ib" data-r="view" data-id="${r.id}" title="عرض بيانات الصيانة" aria-label="عرض بيانات الصيانة">${ic('eye')}</button></td></tr>`).map(String).join('')
+      : `<tr><td colspan="${span}">${empty('لا توجد سجلات', Object.keys(params()).some((k) => FILTER_KEYS.includes(k)) ? 'لا نتائج مطابقة للتصفية الحالية.' : 'لم يتم تسجيل أي عطل بعد.').s}</td></tr>`;
     $('#rpager', host).innerHTML = pager({ page: st.page, limit: 25, total, capped }).s; syncUrl(); actions();
     void loading; void raw; void esc;
   }
-  const readFilters = () => { const f = readForm($('#rf', host)); for (const k of ['q', 'code', 'breakdown_type', 'type_id', 'from', 'to', 'date_field', 'center_id', 'user_id']) { if (k in f) st[k] = f[k] || undefined; } if ($('#rf [name=deleted]', host)) st.deleted = $('#rf [name=deleted]', host).checked ? '1' : undefined; if (fixedCenter) st.center_id = fixedCenter; st.page = 1; };
+  const readFilters = () => { const f = readForm($('#rf', host)); for (const k of ['q', 'code', 'breakdown_type', 'from', 'to', 'center_id']) { if (k in f) st[k] = f[k] || undefined; } if ($('#rf [name=deleted]', host)) st.deleted = $('#rf [name=deleted]', host).checked ? '1' : undefined; if (fixedCenter) st.center_id = fixedCenter; st.page = 1; };
   const apply = debounce(() => { readFilters(); load(); }, 300);
   host.addEventListener('input', (e) => { if (e.target.closest('#rf') && e.target.matches('input[type=text]')) apply(); });
   host.addEventListener('change', (e) => { if (e.target.closest('#rf') && !e.target.matches('input[type=text]')) { readFilters(); actions(); load(); } });
@@ -87,11 +82,11 @@ export async function recordsView(host, { fixedCenter = null, title = 'سجلا�
     else if (a === 'exp') {
       $('#exp-menu', host).hidden = true;
       const k = t.dataset.k; if (k === 'months') { (await import('./tools.js')).exportDialog({ center_id: st.center_id || '' }); return; }
-      const p = k === 'current' ? params() : k === 'center' ? { center_id: st.center_id } : {};
+      const p = k === 'current' ? { ...params(), date_field: 'breakdown' } : k === 'center' ? { center_id: st.center_id } : {};
       try { const r = await api('POST', '/export/link', p); toast('بدأ تنزيل ملف Excel…'); location.href = r.url; } catch (er) { toast(er.message, 'err'); }
-    } else if (a === 'view') openDetails(Number(t.dataset.id), { onChange: load });
+    } else if (a === 'view') location.hash = `#/case/${t.dataset.id}`;
   });
-  host.addEventListener('click', (e) => { const tr = e.target.closest('tbody tr[data-id]'); if (tr && !e.target.closest('button')) openDetails(Number(tr.dataset.id), { onChange: load }); });
+  host.addEventListener('click', (e) => { const tr = e.target.closest('tbody tr[data-id]'); if (tr && !e.target.closest('button')) location.hash = `#/case/${tr.dataset.id}`; });
   await load();
   void dpSet; void closeModal;
 }

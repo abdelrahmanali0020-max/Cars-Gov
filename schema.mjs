@@ -1,5 +1,5 @@
 // تعريف قاعدة البيانات (SQLite / libSQL — متوافق مع Turso). الهجرة idempotent.
-export const SCHEMA_VERSION = 'v2.2-libsql';
+export const SCHEMA_VERSION = 'v3.0-libsql';
 
 export const CENTERS_SEED = [
   ['الحملة الميكانيكية بديوان عام المحافظة', 100, 150, 1],
@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS maintenance_records (
   vehicle_id INTEGER NOT NULL,
   center_id INTEGER NOT NULL,
   user_id INTEGER NOT NULL REFERENCES users(id),
+  breakdown_id INTEGER,
   breakdown_date TEXT NOT NULL,
   breakdown_type TEXT NOT NULL,
   notes TEXT,
@@ -191,4 +192,35 @@ CREATE TRIGGER IF NOT EXISTS trg_rec_center BEFORE INSERT ON maintenance_records
 CREATE TRIGGER IF NOT EXISTS trg_code_move BEFORE UPDATE OF center_id ON vehicle_codes
   WHEN EXISTS (SELECT 1 FROM vehicles WHERE code_id = OLD.id)
   BEGIN SELECT RAISE(ABORT, 'cannot move a code linked to a vehicle'); END;
+`;
+
+// الأعطال: كل عطل = (سيارة + كود + تاريخ + نوع) وتحته جدول عمليات الصيانة (يُنفَّذ بعد التأكد من عمود breakdown_id)
+export const DDL_BREAKDOWNS = `
+CREATE TABLE IF NOT EXISTS breakdowns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id INTEGER NOT NULL,
+  center_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  breakdown_date TEXT NOT NULL,
+  breakdown_type TEXT NOT NULL,
+  notes TEXT,
+  created_at ${TS},
+  updated_at TEXT,
+  updated_by INTEGER REFERENCES users(id),
+  deleted_at TEXT,
+  deleted_by INTEGER REFERENCES users(id),
+  is_demo INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY (vehicle_id, center_id) REFERENCES vehicles (id, center_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bd_center_date ON breakdowns (center_id, breakdown_date DESC, id DESC) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_bd_date ON breakdowns (breakdown_date DESC, id DESC) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_bd_vehicle ON breakdowns (vehicle_id, breakdown_date DESC);
+CREATE INDEX IF NOT EXISTS idx_rec_bd ON maintenance_records (breakdown_id, maintenance_date, id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_rec_veh_export ON maintenance_records (vehicle_id, maintenance_date, id) WHERE deleted_at IS NULL;
+CREATE TRIGGER IF NOT EXISTS trg_bd_center BEFORE INSERT ON breakdowns
+  WHEN NOT EXISTS (SELECT 1 FROM vehicles WHERE id = NEW.vehicle_id AND center_id = NEW.center_id)
+  BEGIN SELECT RAISE(ABORT, 'vehicle does not belong to breakdown center'); END;
+CREATE TRIGGER IF NOT EXISTS trg_rec_bd_ins BEFORE INSERT ON maintenance_records
+  WHEN NEW.breakdown_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM breakdowns WHERE id = NEW.breakdown_id AND center_id = NEW.center_id AND vehicle_id = NEW.vehicle_id)
+  BEGIN SELECT RAISE(ABORT, 'breakdown does not belong to record vehicle/center'); END;
 `;

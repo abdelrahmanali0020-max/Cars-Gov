@@ -50,24 +50,35 @@ export async function streamXlsx(res, { filename, rows, tz, info }) {
   });
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: true, useSharedStrings: false, zip: { zlib: { level: 1 } } });
   wb.creator = 'منظومة الصيانة العامة'; wb.created = new Date();
-  let ws = newSheet(wb, 'السجلات'); let inSheet = 0; let total = 0; let sheetNo = 1; let aborted = false;
+  // تبويب لكل سيارة (باسم رقم السيارة) تظهر فيه كل أشهرها مرتبة بتاريخ الصيانة
+  const used = new Set(['معلومات التقرير']);
+  const sheetName = (r) => {
+    let base = String(r.vehicle_number || `سيارة ${r.vehicle_id}`).replace(/[\[\]:*?/\\]/g, '-').replace(/^'+|'+$/g, '').trim().slice(0, 28) || `سيارة ${r.vehicle_id}`;
+    let nm = base; if (used.has(nm.toLowerCase())) nm = `${base.slice(0, 20)}-${r.code ?? r.vehicle_id}`; let i = 2; while (used.has(nm.toLowerCase())) nm = `${base.slice(0, 20)}-${r.vehicle_id}-${i++}`;
+    used.add(nm.toLowerCase()); return nm;
+  };
+  let ws = null; let inSheet = 0; let total = 0; let sheetVeh = null; let serial = 0; let aborted = false; let sheets = 0;
   res.on('close', () => { if (!res.writableEnded) aborted = true; });
-  const closeSheet = () => { ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(inSheet, 1) + 1, column: EXPORT_COLS.length } }; ws.commit(); };
+  const closeSheet = () => { if (!ws) return; ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(inSheet, 1) + 1, column: EXPORT_COLS.length } }; ws.commit(); ws = null; };
   for await (const batch of rows) {
     if (aborted) return;
     for (const r of batch) {
-      if (inSheet >= MAX_ROWS_PER_SHEET) { closeSheet(); ws = newSheet(wb, `السجلات ${++sheetNo}`); inSheet = 0; }
-      total++; inSheet++;
+      if (!ws || r.vehicle_id !== sheetVeh || inSheet >= MAX_ROWS_PER_SHEET) {
+        const same = ws && r.vehicle_id === sheetVeh; closeSheet();
+        ws = newSheet(wb, same ? sheetName({ ...r, vehicle_number: `${r.vehicle_number}-${sheets + 1}` }) : sheetName(r)); sheets++; sheetVeh = r.vehicle_id; inSheet = 0; serial = 0;
+      }
+      total++; inSheet++; serial++;
       ws.addRow({
-        ...r, serial: total, breakdown_date: dateOf(r.breakdown_date), maintenance_date: dateOf(r.maintenance_date), created_at: wall(r.created_at, tz),
+        ...r, serial, breakdown_date: dateOf(r.breakdown_date), maintenance_date: dateOf(r.maintenance_date), created_at: wall(r.created_at, tz),
         spare_parts: r.spare_parts ?? '', received_from: r.received_from ?? '', odometer: r.odometer ?? null, officer: r.officer ?? '', driver: r.driver ?? '', tire_size: r.tire_size ?? '', notes: r.notes ?? '', attachment_name: r.attachment_name ?? '',
       }).commit();
     }
   }
   closeSheet();
+  if (!sheets) { const e = newSheet(wb, 'السجلات'); used.add('السجلات'); e.commit(); }
   const is = wb.addWorksheet('معلومات التقرير', { views: [{ rightToLeft: true }] });
   is.columns = [{ width: 28 }, { width: 60 }];
-  const rowsInfo = [...info, ['عدد السجلات المُصدَّرة', total]];
+  const rowsInfo = [...info, ['عدد السيارات (التبويبات)', sheets], ['عدد السجلات المُصدَّرة', total]];
   rowsInfo.forEach(([k, v], i) => {
     const r = is.addRow([k, v]);
     r.getCell(1).font = { bold: true, name: 'Cairo' }; r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF0F7' } };

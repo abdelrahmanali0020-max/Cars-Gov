@@ -56,7 +56,10 @@ export async function entryView(host) {
       if (D.mode === 'new') { if (!D.vehicle_number.trim()) er.vehicle_number = 'رقم السيارة مطلوب'; if (!D.code_id) er.code_id = 'اختر كود السيارة من القائمة'; } else if (!D.vehicle_id) er.vehicle_id = 'اختر السيارة المسجلة';
       if (!D.v1.breakdown_date) er.breakdown_date = 'تاريخ العطل مطلوب'; if (!D.v1.breakdown_type?.trim()) er.breakdown_type = 'نوع العطل مطلوب';
       if (Object.keys(er).length) { showErrors(f, er); return; }
-      D.step = 2; D.rid = D.rid || rid(); draw(); window.scrollTo({ top: 0 });
+      const b = $('button[type=submit]', f); b.disabled = true;
+      const body = { ...D.v1, ...(D.mode === 'new' ? { vehicle_number: D.vehicle_number, code_id: D.code_id } : { vehicle_id: D.vehicle_id }) };
+      api('POST', '/breakdowns', body).then((r) => { D = blank(); codes = []; location.hash = `#/case/${r.id}`; })
+        .catch((er) => { b.disabled = false; if (er.data?.errors) showErrors(f, er.data.errors); else toast(er.message, 'err'); });
     });
   }
   function keep(f) { const v = readForm(f); D.vehicle_number = v.vehicle_number ?? D.vehicle_number; D.v1 = { breakdown_date: v.breakdown_date, breakdown_type: v.breakdown_type, notes: v.notes }; }
