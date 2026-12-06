@@ -28,6 +28,15 @@ export async function monthView(host, mo = {}) {
   let seq = 0;
 
   const mk = (r) => ({ key: `r${++nk}`, id: r?.id ?? null, rid: r ? null : rid(), v: Object.fromEntries(FIELDS.map((f) => [f, r?.[f] ?? ''])), vehicle: r ? { id: r.vehicle_id, number: r.vehicle_number, code: r.code } : (CASE ? { id: CASE.vehicle_id, number: CASE.vehicle_number, code: CASE.code } : null), att: r?.attachment_id ? { id: r.attachment_id, name: r.attachment_name } : null, file: null, dirty: new Set(), err: {} });
+  const unsaved = () => st.rows.filter((r) => !r.id && (r.dirty.size || r.file)).length;
+  // صف جديد: يُنسخ له السائق/المسؤول/المقاس/الوارد من من آخر صف لتقليل الكتابة
+  const addRow = () => {
+    const nr = mk(null); const prev = [...st.rows].reverse()[0];
+    if (prev) for (const k of ['officer', 'driver', 'tire_size', 'received_from']) nr.v[k] = prev.v[k] ?? '';
+    st.rows.push(nr); draw();
+    const tr = $(`tr[data-k="${nr.key}"]`, host); tr?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    (tr?.querySelector('.combo-in') || tr?.querySelector('.dp button, .dp input:not([type=hidden])') || tr?.querySelector('.cell'))?.focus();
+  };
   const dirtyRows = () => st.rows.filter((r) => r.dirty.size || r.file);
   const guard = async () => (!dirtyRows().length || await confirmBox({ title: 'تغييرات غير محفوظة', text: 'لديك تعديلات لم تُحفظ في هذه الصفحة. هل تريد تجاهلها والمتابعة؟', ok: 'تجاهل ومتابعة', danger: true }));
   const warn = (e) => { if (dirtyRows().length) { e.preventDefault(); e.returnValue = ''; } };
@@ -73,10 +82,11 @@ export async function monthView(host, mo = {}) {
         <button class="mnav" data-a="next">الشهر التالي ${ic('chevL')}</button>
         ${st.month !== cm ? html`<button class="mnav now" data-a="now">${ic('refresh')} الشهر الحالي</button>` : ''}</div>
       <div class="card flush"><div class="tbl-wrap mtbl ${CASE ? 'fixed' : ''}"><table class="tbl grid-t ${CASE ? 'case' : ''}">${CASE ? html`<colgroup><col style="width:3%"><col style="width:10%"><col style="width:6%"><col style="width:6%"><col style="width:13%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:5%"><col style="width:3%"><col style="width:2%"></colgroup>` : ''}<thead><tr><th>#</th>${CASE ? '' : html`<th>رقم السيارة</th><th>الكود</th><th>تاريخ العطل</th><th>نوع العطل</th>`}<th>تاريخ الصيانة</th><th>عدد الكاوتش المنصرف</th><th>عدد البطاريات المنصرفة</th><th>قطع الغيار المنصرفة</th><th>الصيانة</th><th>واردة من</th><th>الفلاتر المنصرفة</th><th>كمية الزيت</th><th>عداد الكيلومترات/الساعات</th><th>مسؤول الصيانة</th><th>السائق</th><th>مقاس الكاوتش</th>${CASE ? '' : html`<th>ملاحظات</th>`}<th>مرفق</th><th></th></tr></thead>
-        <tbody>${st.loading ? html`<tr><td colspan="${CASE ? 15 : 20}" class="mload"><span class="spin"></span> جارٍ التحميل…</td></tr>` : st.rows.length ? st.rows.map(rowHTML) : html`<tr><td colspan="${CASE ? 15 : 20}" class="mempty">لا توجد عمليات صيانة في هذا الشهر${canCreate ? ' — اضغط «إضافة سجل جديد» للبدء' : ''}.</td></tr>`}</tbody></table></div>
+        <tbody>${st.loading ? html`<tr><td colspan="${CASE ? 15 : 20}" class="mload"><span class="spin"></span> جارٍ التحميل…</td></tr>` : st.rows.length ? st.rows.map(rowHTML) : html`<tr><td colspan="${CASE ? 15 : 20}" class="mempty">لا توجد عمليات صيانة في هذا الشهر${canCreate ? ' — اضغط زر + لإضافة صف' : ''}.</td></tr>`}</tbody></table></div>
+        ${canCreate && !st.loading ? html`<div class="addrow"><button type="button" class="plus-btn" data-a="add" title="إضافة صف جديد" aria-label="إضافة صف جديد">${ic('plus')}</button></div>` : ''}
         ${st.total > LIMIT ? pager({ page: st.page, limit: LIMIT, total: st.total }) : ''}</div>
-      <div class="mfoot"><div class="mcount">إجمالي العمليات لهذا الشهر: <b>${st.total.toLocaleString('en-US')}</b> عملية${st.rows.some((r) => !r.id) ? html` <span class="mut">(+ ${st.rows.filter((r) => !r.id).length} غير محفوظة)</span>` : ''}${pages > 1 ? html` · صفحة ${st.page} من ${pages}` : ''}</div>
-        <div class="mact">${canCreate ? html`<button class="btn outline" data-a="add">${ic('plus')} إضافة سجل جديد</button>` : ''}<button class="btn primary" data-a="save" ${dirtyRows().length ? '' : 'disabled'}>${ic('check')} حفظ التغييرات${dirtyRows().length ? ` (${dirtyRows().length})` : ''}</button><button class="btn ghost" data-a="refresh">${ic('refresh')} تحديث البيانات</button></div></div>
+      <div class="mfoot"><div class="mcount">إجمالي العمليات لهذا الشهر: <b>${st.total.toLocaleString('en-US')}</b> عملية${unsaved() ? html` <span class="mut">(+ ${unsaved()} غير محفوظة)</span>` : ''}${pages > 1 ? html` · صفحة ${st.page} من ${pages}` : ''}</div>
+        <div class="mact"><button class="btn primary" data-a="save" ${dirtyRows().length ? '' : 'disabled'}>${ic('check')} حفظ التغييرات${dirtyRows().length ? ` (${dirtyRows().length})` : ''}</button><button class="btn ghost" data-a="refresh">${ic('refresh')} تحديث البيانات</button></div></div>
       <input type="file" id="mfile" hidden accept=".png,.jpg,.jpeg,.webp,.pdf,.doc,.docx,.xls,.xlsx"></div>`.s;
     if (st.loading) return;
     if (!CASE) st.rows.filter((r) => !r.vehicle).forEach(bindVeh);
@@ -126,25 +136,43 @@ export async function monthView(host, mo = {}) {
   }
 
   // ───── حفظ ─────
+  async function persist(r) {
+    let id = r.id;
+    if (!id) {
+      if (!r.vehicle) { r.err.vehicle_id = 'اختر السيارة'; throw new Error('اختر السيارة لهذا الصف'); }
+      const body = CASE ? { request_id: r.rid, breakdown_id: CASE.id } : { request_id: r.rid, vehicle_id: r.vehicle.id }; for (const f of FIELDS) body[f] = r.v[f];
+      id = (await api('POST', '/records', body)).id; r.id = id;
+    } else if ([...r.dirty].some((k) => FIELDS.includes(k))) {
+      const body = {}; for (const k of r.dirty) if (FIELDS.includes(k)) body[k] = r.v[k]; await api('PUT', `/records/${id}`, body);
+    }
+    r.dirty.clear();
+    if (r.file) { try { await upload(id, r.file); r.file = null; } catch (e) { r.err.attachment = e.message; toast(`تم حفظ السجل لكن تعذر رفع المرفق: ${e.message}`, 'err'); } }
+  }
+  // حفظ تلقائي للصف الجديد (وضع العطل) عند اكتمال الحقول الإلزامية، دون إعادة رسم الجدول حتى لا يضيع التركيز
+  const saving = new Set();
+  async function autoSave(r) {
+    if (!CASE || r.id || saving.has(r.key) || !r.v.maintenance_date || !r.v.maintenance_type_id) return;
+    saving.add(r.key); r.err = {};
+    try {
+      await persist(r); st.total++;
+      const tr = $(`tr[data-k="${r.key}"]`, host); tr?.classList.remove('new', 'dirty', 'bad'); tr?.classList.add('saved'); setTimeout(() => tr?.classList.remove('saved'), 1600);
+      tr?.querySelectorAll('.cell-err').forEach((x) => { x.classList.remove('cell-err'); x.removeAttribute('title'); });
+      const del = tr?.querySelector('.c-x'); if (del && canDel) del.innerHTML = html`<button type="button" class="ib sm danger" data-a="del" title="حذف السجل">${ic('trash')}</button>`.s;
+      const c = $('.mcount b', host); if (c) c.textContent = st.total.toLocaleString('en-US');
+      const b = $('[data-a="save"]', host); if (b) { const n = dirtyRows().length; b.disabled = !n; b.lastChild.textContent = ` حفظ التغييرات${n ? ` (${n})` : ''}`; }
+      toast('تم حفظ العملية');
+    } catch (e) {
+      const er = e.data?.errors; if (er) { Object.assign(r.err, er); for (const k of Object.keys(er)) mark(r, k); toast(Object.values(er)[0], 'err'); } else toast(e.message, 'err');
+    } finally { saving.delete(r.key); }
+  }
+
   async function save() {
     const rows = dirtyRows(); if (!rows.length) return;
     const btn = $('[data-a="save"]', host); btn.disabled = true; btn.classList.add('loading');
     let ok = 0; let fail = 0;
     for (const r of rows) {
       r.err = {};
-      try {
-        let id = r.id;
-        if (!id) {
-          if (!r.vehicle) { r.err.vehicle_id = 'اختر السيارة'; throw new Error('اختر السيارة لهذا الصف'); }
-          const body = CASE ? { request_id: r.rid, breakdown_id: CASE.id } : { request_id: r.rid, vehicle_id: r.vehicle.id }; for (const f of FIELDS) body[f] = r.v[f];
-          id = (await api('POST', '/records', body)).id; r.id = id;
-        } else if ([...r.dirty].some((k) => FIELDS.includes(k))) {
-          const body = {}; for (const k of r.dirty) if (FIELDS.includes(k)) body[k] = r.v[k]; await api('PUT', `/records/${id}`, body);
-        }
-        r.dirty.clear();
-        if (r.file) { try { await upload(id, r.file); r.file = null; } catch (e) { r.err.attachment = e.message; toast(`تم حفظ السجل لكن تعذر رفع المرفق: ${e.message}`, 'err'); } }
-        ok++;
-      } catch (e) {
+      try { await persist(r); ok++; } catch (e) {
         fail++; const er = e.data?.errors; if (er) Object.assign(r.err, er); else if (!Object.keys(r.err).length) r.err.breakdown_type = e.message;
         if (!er && !r.err.vehicle_id) toast(e.message, 'err');
       }
@@ -160,7 +188,10 @@ export async function monthView(host, mo = {}) {
   host.addEventListener('input', (e) => { const el = e.target; if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return; const r = rowOf(el); if (!r || !FIELDS.includes(el.name) || el.type === 'hidden') return; r.v[el.name] = el.value; touch(r, el.name); });
   host.addEventListener('change', (e) => { const el = e.target; if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return; const r = rowOf(el); if (!r) return;
     if (el.id === 'mfile') return;
-    if (FIELDS.includes(el.name) && (el.type === 'hidden' || el.tagName === 'SELECT')) { r.v[el.name] = el.value; touch(r, el.name); } });
+    if (FIELDS.includes(el.name) && (el.type === 'hidden' || el.tagName === 'SELECT')) { r.v[el.name] = el.value; touch(r, el.name); }
+    if (FIELDS.includes(el.name)) autoSave(r); });
+  host.addEventListener('keydown', (e) => { if (e.key !== 'Enter') return; const el = e.target; if (!(el instanceof HTMLInputElement) || !el.classList.contains('cell')) return; e.preventDefault();
+    const all = $$('tbody input.cell, tbody select.cell', host); const i = all.indexOf(el); const nx = all[i + 1]; if (nx) { nx.focus(); nx.select?.(); } });
   host.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-a], [data-page]'); if (!t) return;
     if (t.dataset.page) return go(st.month, +t.dataset.page);
@@ -169,7 +200,7 @@ export async function monthView(host, mo = {}) {
     else if (a === 'jump') jump();
     else if (a === 'refresh') { if (await guard()) load(); }
     else if (a === 'save') save();
-    else if (a === 'add') { st.rows.push(mk(null)); draw(); const last = $('tbody tr:last-child', host); last?.scrollIntoView({ block: 'center' }); last?.querySelector('.combo-in')?.focus(); }
+    else if (a === 'add') addRow();
     else if (a === 'att-pick') { const f = $('#mfile', host); f.value = ''; f.onchange = () => { const file = f.files[0]; if (!file) return; if (!EXT_OK.test(file.name)) return toast('نوع الملف غير مسموح: المسموح صور أو PDF أو Word أو Excel', 'err'); if (file.size > MAX_FILE) return toast('حجم الملف أكبر من 3 ميجابايت', 'err'); r.file = file; draw(); }; f.click(); }
     else if (a === 'att-x') { r.file = null; draw(); }
     else if (a === 'att-view') { try { const l = await api('POST', `/attachments/${r.att.id}/link`); window.open(l.url, '_blank', 'noopener'); } catch (er) { toast(er.message, 'err'); } }
