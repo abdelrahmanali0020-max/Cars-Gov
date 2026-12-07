@@ -8,6 +8,9 @@ const EXT_OK = /\.(png|jpe?g|webp|pdf|docx?|xlsx?)$/i;
 const ALL_FIELDS = ['breakdown_date', 'breakdown_type', 'maintenance_date', 'tires_qty', 'batteries_qty', 'spare_parts', 'maintenance_type_id', 'received_from', 'filters_qty', 'oil_qty', 'odometer', 'officer', 'driver', 'tire_size', 'notes'];
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 const curMonth = () => todayStr().slice(0, 7);
+const recUrl = (month, page, bid) => `/records${qs({ month, sort: 'maintenance_date', dir: 'asc', page, limit: LIMIT, ...(bid ? { breakdown_id: bid } : {}) })}`;
+// تحميل مسبق لعمليات الشهر الحالي بالتوازي مع تحميل بيانات العطل (يوفّر رحلة شبكة كاملة)
+export const preloadCase = (id) => { const p = api('GET', recUrl(curMonth(), 1, id)); p.catch(() => {}); return { month: curMonth(), p }; };
 const monthLabel = (m) => { const [y, mo] = m.split('-'); return `شهر ${MONTHS_AR[+mo - 1]} ${y}`; };
 const shift = (m, d) => { let [y, mo] = m.split('-').map(Number); mo += d; while (mo > 12) { mo -= 12; y++; } while (mo < 1) { mo += 12; y--; } return `${y}-${String(mo).padStart(2, '0')}`; };
 const validMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || '') && +m.slice(0, 4) >= 2000 && +m.slice(0, 4) <= 2100;
@@ -46,7 +49,8 @@ export async function monthView(host, mo = {}) {
   async function load() {
     const my = ++seq; st.loading = true; st.rows = []; draw();
     try {
-      const d = await api('GET', `/records${qs({ month: st.month, sort: 'maintenance_date', dir: 'asc', page: st.page, limit: LIMIT, ...(CASE ? { breakdown_id: CASE.id } : {}) })}`);
+      const pre = mo.preload; mo.preload = null;
+      const d = pre && pre.month === st.month && st.page === 1 ? await pre.p.catch(() => api('GET', recUrl(st.month, 1, CASE?.id))) : await api('GET', recUrl(st.month, st.page, CASE?.id));
       if (my !== seq) return; st.rows = d.rows.map(mk); st.total = d.total;
     } catch (e) { if (my !== seq) return; toast(e.message, 'err'); st.rows = []; st.total = 0; }
     st.loading = false; draw();
@@ -81,7 +85,7 @@ export async function monthView(host, mo = {}) {
         <button class="mcur" data-a="jump" title="الانتقال إلى شهر محدد">${ic('calendar')} <span>${monthLabel(st.month)}</span> ${ic('chevD')}</button>
         <button class="mnav" data-a="next">الشهر التالي ${ic('chevL')}</button>
         ${st.month !== cm ? html`<button class="mnav now" data-a="now">${ic('refresh')} الشهر الحالي</button>` : ''}</div>
-      <div class="card flush"><div class="tbl-wrap mtbl ${CASE ? 'fixed' : ''}"><table class="tbl grid-t ${CASE ? 'case' : ''}">${CASE ? html`<colgroup><col style="width:3%"><col style="width:10%"><col style="width:6%"><col style="width:6%"><col style="width:13%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:5%"><col style="width:3%"><col style="width:2%"></colgroup>` : ''}<thead><tr><th>#</th>${CASE ? '' : html`<th>رقم السيارة</th><th>الكود</th><th>تاريخ العطل</th><th>نوع العطل</th>`}<th>تاريخ الصيانة</th><th>عدد الكاوتش المنصرف</th><th>عدد البطاريات المنصرفة</th><th>قطع الغيار المنصرفة</th><th>الصيانة</th><th>واردة من</th><th>الفلاتر المنصرفة</th><th>كمية الزيت</th><th>عداد الكيلومترات/الساعات</th><th>مسؤول الصيانة</th><th>السائق</th><th>مقاس الكاوتش</th>${CASE ? '' : html`<th>ملاحظات</th>`}<th>مرفق</th><th></th></tr></thead>
+      <div class="card flush"><div class="tbl-wrap mtbl ${CASE ? 'fixed' : ''}"><table class="tbl grid-t ${CASE ? 'case' : ''}">${CASE ? html`<colgroup><col style="width:3%"><col style="width:9%"><col style="width:6%"><col style="width:6%"><col style="width:11%"><col style="width:7%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:7%"><col style="width:7%"><col style="width:7%"><col style="width:5%"><col style="width:46px"><col style="width:46px"></colgroup>` : ''}<thead><tr><th>#</th>${CASE ? '' : html`<th>رقم السيارة</th><th>الكود</th><th>تاريخ العطل</th><th>نوع العطل</th>`}<th>تاريخ الصيانة</th><th>عدد الكاوتش المنصرف</th><th>عدد البطاريات المنصرفة</th><th>قطع الغيار المنصرفة</th><th>الصيانة</th><th>واردة من</th><th>الفلاتر المنصرفة</th><th>كمية الزيت</th><th>عداد الكيلومترات/الساعات</th><th>مسؤول الصيانة</th><th>السائق</th><th>مقاس الكاوتش</th>${CASE ? '' : html`<th>ملاحظات</th>`}<th>مرفق</th><th></th></tr></thead>
         <tbody>${st.loading ? html`<tr><td colspan="${CASE ? 15 : 20}" class="mload"><span class="spin"></span> جارٍ التحميل…</td></tr>` : st.rows.length ? st.rows.map(rowHTML) : html`<tr><td colspan="${CASE ? 15 : 20}" class="mempty">لا توجد عمليات صيانة في هذا الشهر${canCreate ? ' — اضغط زر + لإضافة صف' : ''}.</td></tr>`}</tbody></table></div>
         ${canCreate && !st.loading ? html`<div class="addrow"><button type="button" class="plus-btn" data-a="add" title="إضافة صف جديد" aria-label="إضافة صف جديد">${ic('plus')}</button></div>` : ''}
         ${st.total > LIMIT ? pager({ page: st.page, limit: LIMIT, total: st.total }) : ''}</div>

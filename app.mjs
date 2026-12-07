@@ -126,7 +126,7 @@ export async function createApp(cfg) {
       file = path.join(dir, 'index.html'); try { st = fs.statSync(file); } catch { return end(404, 'Not found'); }
     }
     const ext = path.extname(file); const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
-    const hdr = { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': ext === '.woff2' ? 'public, max-age=31536000, immutable' : 'no-cache', etag, vary: 'accept-encoding' };
+    const hdr = { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': ext === '.woff2' ? 'public, max-age=31536000, immutable' : 'public, max-age=300, stale-while-revalidate=3600', etag, vary: 'accept-encoding' };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, hdr); return res.end(); }
     const zipable = ['.html', '.js', '.css', '.json', '.svg', '.webmanifest'].includes(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     if (zipable && req.method === 'GET') {
@@ -173,6 +173,7 @@ export async function createApp(cfg) {
       const ctx = { req, res, ip, user, body, raw: rawBuf, query: Object.fromEntries(url.searchParams), params: Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])])), send };
       const out = await route.handler(ctx);
       if (out === RAW) return;
+      if (!['GET', 'HEAD'].includes(req.method) && /^\/api\/(records|breakdowns|vehicles|admin|codes|centers)/.test(url.pathname)) { A.invalidate('cdash:'); A.invalidate('dash'); A.invalidate('centers:sum'); }
       if (out && out.__status) return send(out.__status, out.data, out.headers);
       return send(200, out ?? { ok: true });
     } catch (e) {

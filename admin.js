@@ -11,6 +11,22 @@ const fail = (host, e) => { host.innerHTML = html`<div class="empty err">${ic('a
 const folderCard = (c) => html`<a class="folder" href="#/center/${c.id}"><span class="fico">${ic('folder')}</span><div class="fbody"><h3>${c.name}</h3><div class="fmeta"><span><b>${c.records.toLocaleString('en-US')}</b> سجل صيانة</span><span><b>${c.vehicles.toLocaleString('en-US')}</b> سيارة</span></div>
   <div class="fbar" title="الأكواد المستخدمة"><i style="width:${c.codes_total ? Math.round((c.codes_used / c.codes_total) * 100) : 0}%"></i></div><small>أكواد ${c.code_from}–${c.code_to} · مستخدم ${c.codes_used} من ${c.codes_total}</small></div>${ic('chevL', 'go')}</a>`;
 
+// ───────── لوحة المركز (للمستخدم): رسوم وإحصاءات فقط ─────────
+const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+export async function centerDashboard(host) {
+  loading(host);
+  let d; try { d = await api('GET', `/centers/${S.user.center_id}/dashboard`); } catch (e) { return fail(host, e); }
+  const t = d.totals; const free = Math.max(0, t.codes_total - t.codes_used);
+  host.innerHTML = html`<div class="page-head"><div><span class="eyebrow">أهلًا بك</span><h1>لوحة ${d.center.name}</h1><p class="sub">إحصائيات المركز مباشرة من قاعدة البيانات — أكواد ${d.center.code_from}–${d.center.code_to}</p></div>
+      <div class="head-acts"><a class="btn primary" href="#/entry">${ic('plus')} تسجيل صيانة</a><a class="btn outline" href="#/records">${ic('table')} سجلات الصيانة</a></div></div>
+    <div class="kpis">${kpi('car', 'سيارات المركز', t.vehicles)}${kpi('clipboard', 'أعطال مسجلة', t.breakdowns, 'amber')}${kpi('wrench', 'إجمالي عمليات الصيانة', t.records, 'teal')}${kpi('refresh', 'عمليات هذا الشهر', t.month_ops, 'green')}${kpi('key', 'أكواد متاحة', free)}</div>
+    <div class="cols"><div class="card"><div class="card-h"><h3>${ic('chart')} عمليات الصيانة — آخر 12 شهرًا</h3></div>${barChart(d.monthly, { label: (x) => MONTHS_AR[+x.m.slice(5) - 1].slice(0, 4), val: (x) => x.n })}</div>
+      <div class="card"><div class="card-h"><h3>${ic('table')} حسب نوع الصيانة</h3></div>${hbars(d.by_type)}</div></div>
+    <div class="cols"><div class="card"><div class="card-h"><h3>${ic('car')} أكثر السيارات صيانة</h3></div>${d.top_vehicles.length ? hbars(d.top_vehicles) : html`<p class="sub">لا توجد بيانات بعد.</p>`}</div>
+      <div class="card"><div class="card-h"><h3>${ic('gauge')} المنصرف هذا الشهر</h3></div><div class="mini-kpis"><div><b>${t.month_tires}</b><span>كاوتش</span></div><div><b>${t.month_batteries}</b><span>بطاريات</span></div><div><b>${t.month_filters}</b><span>فلاتر</span></div><div><b>${t.month_oil}</b><span>لتر زيت</span></div></div>
+      <div class="card-h sp"><h3>${ic('key')} استخدام الأكواد</h3></div><div class="fbar big" title="الأكواد المستخدمة"><i style="width:${t.codes_total ? Math.round((t.codes_used / t.codes_total) * 100) : 0}%"></i></div><small class="sub">مستخدم ${t.codes_used} من ${t.codes_total}</small></div></div>`.s;
+}
+
 // ───────── لوحة المدير ─────────
 export async function adminDashboard(host) {
   loading(host);

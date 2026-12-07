@@ -59,7 +59,13 @@ export async function refreshSession() {
   })().finally(() => { refreshing = null; });
   return refreshing;
 }
-export async function api(method, path, body) {
+const inflight = new Map();
+export function api(method, path, body) {
+  if (method !== 'GET') return api_(method, path, body);
+  const k = path; if (inflight.has(k)) return inflight.get(k);
+  const p = api_(method, path, body).finally(() => inflight.delete(k)); inflight.set(k, p); return p;
+}
+async function api_(method, path, body) {
   let { r, data } = await raw_(method, path, body);
   if (r.status === 401 && S.token && !path.startsWith('/auth/')) {
     if (await refreshSession()) ({ r, data } = await raw_(method, path, body));

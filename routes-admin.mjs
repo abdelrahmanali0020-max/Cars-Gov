@@ -42,6 +42,29 @@ export function registerAdmin(A) {
     return { ...c, by_type: byType };
   });
 
+  // ───── لوحة المركز (رسوم بيانية وإحصاءات فقط) ─────
+  const centerDash = (id) => A.cached(`cdash:${id}`, 30_000, async () => {
+    const now0 = new Date(); const months = [];
+    for (let i = 11; i >= 0; i--) { const d = new Date(Date.UTC(now0.getUTCFullYear(), now0.getUTCMonth() - i, 1)); months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`); }
+    const nd = new Date(Date.UTC(now0.getUTCFullYear(), now0.getUTCMonth() + 1, 1)); const nextMonth = `${nd.getUTCFullYear()}-${String(nd.getUTCMonth() + 1).padStart(2, '0')}`;
+    const [c, rc, ts, monthly, top, bd] = await Promise.all([
+      centerStats().then((l) => l.find((x) => x.id === id)), recCounts(), A.cached('types:all', 60_000, async () => (await db.q('SELECT id, name FROM maintenance_types ORDER BY sort, id')).rows),
+      db.q(`SELECT substr(maintenance_date, 1, 7) AS m, count(*) AS n, sum(tires_qty) AS tires, sum(batteries_qty) AS bat, sum(filters_qty) AS fil, sum(oil_qty) AS oil FROM maintenance_records
+            WHERE deleted_at IS NULL AND center_id = $1 AND maintenance_date >= $2 AND maintenance_date < $3 GROUP BY 1 ORDER BY 1`, [id, months[0] + '-01', nextMonth + '-01']),
+      db.q(`SELECT v.number AS name, count(*) AS n FROM maintenance_records r JOIN vehicles v ON v.id = r.vehicle_id WHERE r.deleted_at IS NULL AND r.center_id = $1 GROUP BY v.id, v.number ORDER BY n DESC LIMIT 8`, [id]),
+      db.one('SELECT count(*) AS n FROM breakdowns WHERE center_id = $1 AND deleted_at IS NULL', [id]),
+    ]);
+    if (!c) throw notFound('المركز غير موجود');
+    const mm = new Map(monthly.rows.map((x) => [x.m, x])); const cur = mm.get(months[11]) || {};
+    return { center: { id: c.id, name: c.name, code_from: c.code_from, code_to: c.code_to },
+      totals: { vehicles: c.vehicles, records: c.records, breakdowns: bd?.n || 0, codes_total: c.codes_total, codes_used: c.codes_used, month_ops: cur.n || 0, month_tires: cur.tires || 0, month_batteries: cur.bat || 0, month_filters: cur.fil || 0, month_oil: Math.round((cur.oil || 0) * 10) / 10 },
+      monthly: months.map((m) => ({ m, n: mm.get(m)?.n || 0 })), by_type: ts.map((t) => ({ name: t.name, n: rc.byCT.get(`${id}:${t.id}`) || 0 })), top_vehicles: top.rows };
+  });
+  A.route('GET', '/api/centers/:id/dashboard', async ({ user, params }) => {
+    const id = int(params.id); if (!id || (user.role !== 'super_admin' && id !== user.center_id)) throw notFound('المركز غير موجود');
+    return centerDash(id);
+  });
+
   // ───── لوحة المدير ─────
   A.route('GET', '/api/admin/dashboard', ADMIN, async () => A.cached('dash', 30_000, async () => {
     const now0 = new Date(); const months = [];

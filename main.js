@@ -44,7 +44,7 @@ function bindPw(done) {
 
 // ───────── الإطار العام ─────────
 const NAV_ADMIN = [['', 'home', 'لوحة التحكم'], ['records', 'table', 'جميع سجلات الصيانة'], ['users', 'users', 'المستخدمون'], ['codes', 'key', 'إدارة الأكواد'], ['audit', 'shield', 'سجل التدقيق'], ['account', 'user', 'حسابي']];
-const NAV_USER = [['', 'table', 'الجدول الشهري'], ['entry', 'plus', 'تسجيل صيانة (نموذج)'], ['records', 'table', 'سجلات الصيانة'], ['vehicles', 'car', 'سيارات المركز'], ['account', 'user', 'حسابي']];
+const NAV_USER = [['', 'home', 'لوحة المركز'], ['entry', 'plus', 'تسجيل صيانة (نموذج)'], ['records', 'table', 'سجلات الصيانة'], ['vehicles', 'car', 'سيارات المركز'], ['account', 'user', 'حسابي']];
 function shell() {
   const nav = isAdmin() ? NAV_ADMIN : NAV_USER; const u = S.user;
   $('#app').innerHTML = html`<div class="shell"><aside class="side" id="side"><div class="side-brand"><span class="emblem sm">${ic('wrench')}</span><b>${TITLE}</b></div>
@@ -60,7 +60,7 @@ async function route() {
   if (!S.user) return;
   closeModal(); dpClose(); const my = ++renderSeq; const hash = (location.hash || '#/').slice(2).split('?')[0].replace(/\/$/, '');
   const host = $('#view'); if (!host) return; $('#side')?.classList.remove('open'); mark(hash.startsWith('case/') ? 'records' : hash); window.scrollTo({ top: 0 });
-  const titles = { '': isAdmin() ? 'لوحة التحكم' : 'الجدول الشهري', entry: 'تسجيل صيانة', records: 'سجلات الصيانة', users: 'المستخدمون', codes: 'الأكواد', audit: 'سجل التدقيق', account: 'حسابي', vehicles: 'سيارات المركز' };
+  const titles = { '': isAdmin() ? 'لوحة التحكم' : 'لوحة المركز', month: 'الجدول الشهري', entry: 'تسجيل صيانة', records: 'سجلات الصيانة', users: 'المستخدمون', codes: 'الأكواد', audit: 'سجل التدقيق', account: 'حسابي', vehicles: 'سيارات المركز' };
   $('#ttl').textContent = hash.startsWith('center/') ? 'بيانات المركز' : hash.startsWith('case/') ? 'بيانات الصيانة' : titles[hash] || ''; document.title = `${$('#ttl').textContent} — ${TITLE}`;
   const fresh = () => { const h = document.createElement('div'); h.id = 'view'; h.className = 'content'; host.replaceWith(h); return h; };
   const h = fresh();
@@ -68,8 +68,9 @@ async function route() {
     const admin = isAdmin();
     if (hash === 'account') return accountPage(h);
     if (hash.startsWith('case/')) { const m = await import('./case.js'); if (my === renderSeq) await m.caseView(h, Number(hash.split('/')[1])); return; }
-    if (!admin && !['', 'entry', 'records', 'vehicles'].includes(hash)) { location.hash = '#/'; return; }
-    if (hash === '' && !admin) { const m = await import('./month.js'); if (my === renderSeq) await m.monthView(h); return; }
+    if (!admin && !['', 'month', 'entry', 'records', 'vehicles'].includes(hash)) { location.hash = '#/'; return; }
+    if (hash === '' && !admin) { const m = await import('./admin.js'); if (my === renderSeq) await m.centerDashboard(h); return; }
+    if (hash === 'month' && !admin) { const m = await import('./month.js'); if (my === renderSeq) await m.monthView(h); return; }
     if (hash === 'entry' && !admin) { const m = await import('./entry.js'); if (my === renderSeq) await m.entryView(h); return; }
     if (hash === 'records') { const m = await import('./records.js'); if (my === renderSeq) await m.recordsView(h, { title: admin ? 'جميع سجلات الصيانة' : 'سجلات الصيانة', sub: admin ? 'جدول موحّد لجميع المراكز مع بحث وتصفية وتصدير.' : `سجلات ${S.user.center_name}` }); return; }
     const a = await import('./admin.js'); if (my !== renderSeq) return;
